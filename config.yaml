@@ -1,0 +1,82 @@
+# Starprint channel configuration.
+# All times in UTC. 10:00 UTC = 17:00 WIB = 18:00 WITA.
+
+channel:
+  name: Starprint
+  positioning: "Personality psychology: MBTI and cognitive functions, life path/numerology as tradition, zodiac as folklore and history."
+  language: en
+  audience: "Global, prioritizing US/UK/CA/AU"
+  category_id: "27"          # YouTube: Education
+  default_privacy: private   # Unaudited API projects can only upload private. Flip after audit.
+  made_for_kids: false
+
+schedule:
+  draft_time_utc: "01:00"
+  publish_time_utc: "10:00"
+  # Python weekday names, lowercase.
+  long_form_days: [monday]
+  shorts_days: [tuesday, thursday, saturday]
+
+research:
+  # llama-3.3-70b-versatile was shut down by Groq on 2026-08-16.
+  # GROQ_MODEL in the environment overrides `model`.
+  model: openai/gpt-oss-120b
+  # The free plan allows ~8K tokens/minute for this model, so the 3 variants are
+  # requested one by one with this pause between requests.
+  pause_seconds: 62
+  max_output_tokens: 5500
+  reasoning_effort: low      # only sent to openai/gpt-oss-* models
+
+video:
+  fps: 30
+  # libx264 speed/size trade-off for the final encode. Use `ultrafast` on slow machines.
+  x264_preset: veryfast
+  long_form:
+    width: 1920
+    height: 1080
+    min_seconds: 480
+    max_seconds: 720
+    target_words: [1200, 1700]
+    video_share: 0.60
+  short:
+    width: 1080
+    height: 1920
+    max_seconds: 60
+    target_words: [70, 110]
+    video_share: 0.80
+    min_seconds: 20
+  crossfade_seconds: 0.3
+  max_static_seconds: 8
+  segment_seconds: 8
+
+audio:
+  narrator_voice: en-US-AriaNeural
+  # Slightly slower than default so a 1,200-word script reaches the 8-minute floor.
+  rate: "-10%"
+  # Local file only. No bundled music: avoids copyright claims.
+  music_file:
+  music_gain_db: -24
+  narration_gain_db: 0
+
+thumbnail:
+  width: 1280
+  height: 720
+
+visuals:
+  cache_hours: 24
+  orientation_long: horizontal
+  orientation_short: vertical
+  pixabay_per_page: 12
+  providers: [pixabay_video, pixabay_photo, unsplash, openverse, wikimedia]
+  request_timeout_seconds: 30
+
+paths:
+  output_dir: output
+  cache_dir: cache
+  episodes_dir: content/episodes
+
+# Google OAuth scopes requested by scripts/upload.py:authenticate().
+youtube:
+  scopes:
+    - https://www.googleapis.com/auth/youtube.upload
+    - https://www.googleapis.com/auth/youtube.force-ssl

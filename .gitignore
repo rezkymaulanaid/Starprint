@@ -1,0 +1,17 @@
+.env
+client_secret.json
+token.json
+output/
+cache/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.mp3
+*.mp4
+*.wav
+*.ass
+*.srt
+!tests/fixtures/*.srt
+!tests/fixtures/*.ass

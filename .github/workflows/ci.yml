@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install ffmpeg and dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Validate workflow YAML and config
+        run: |
+          python - <<'PY'
+          import pathlib, yaml
+          for path in pathlib.Path(".github/workflows").glob("*.yml"):
+              data = yaml.safe_load(path.read_text())
+              assert isinstance(data, dict), path
+              print(f"{path}: ok")
+          cfg = yaml.safe_load(pathlib.Path("config.yaml").read_text())
+          assert cfg["channel"]["category_id"] == "27"
+          print("config.yaml: ok")
+          PY
+
+      - name: Compile Python
+        run: python -m compileall -q main.py scripts tests
+
+      - name: Run unit tests (no API keys, no network)
+        run: python -m pytest -q
+
+      - name: Definition of done - render a Short offline
+        run: python main.py --dry-run --offline --type short --variant 1 --short-index 1

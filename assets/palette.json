@@ -1,0 +1,13 @@
+{
+  "background": "#0B1220",
+  "background_alt": "#111C31",
+  "surface": "#16233B",
+  "text": "#F5F7FB",
+  "text_muted": "#9DB0CB",
+  "accent": "#5B8CFF",
+  "accent_warm": "#FFB86B",
+  "accent_mint": "#6EE7C0",
+  "danger": "#FF7A90",
+  "font_bold": "assets/fonts/Inter-ExtraBold.ttf",
+  "font_body": "assets/fonts/Inter-Regular.ttf"
+}

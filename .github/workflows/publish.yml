@@ -1,0 +1,112 @@
+name: Publish approved episode
+
+on:
+  schedule:
+    - cron: "0 10 * * *"
+  workflow_dispatch:
+    inputs:
+      type:
+        description: "Force long or short (leave empty for the schedule)"
+        required: false
+        type: choice
+        options:
+          - long
+          - short
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: starprint-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-inter
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Restore YouTube OAuth files from secrets
+        env:
+          YOUTUBE_CLIENT_SECRET_JSON: ${{ secrets.YOUTUBE_CLIENT_SECRET_JSON }}
+          YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
+        run: |
+          if [ -z "$YOUTUBE_CLIENT_SECRET_JSON" ] || [ -z "$YOUTUBE_TOKEN_JSON" ]; then
+            echo "::error::YOUTUBE_CLIENT_SECRET_JSON and YOUTUBE_TOKEN_JSON must be set."
+            exit 1
+          fi
+          echo "$YOUTUBE_CLIENT_SECRET_JSON" | base64 --decode > client_secret.json
+          echo "$YOUTUBE_TOKEN_JSON" | base64 --decode > token.json
+          python - <<'PY'
+          import json
+          for name in ("client_secret.json", "token.json"):
+              with open(name, encoding="utf-8") as fh:
+                  json.load(fh)
+              print(f"{name}: valid JSON")
+          PY
+
+      - name: Produce, upload, and close the approval issue
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          FORCE_TYPE: ${{ inputs.type }}
+        run: |
+          set +e
+          if [ -n "$FORCE_TYPE" ]; then
+            python main.py --publish --type "$FORCE_TYPE"
+          else
+            python main.py --publish
+          fi
+          code=$?
+          set -e
+          if [ "$code" -eq 2 ]; then
+            echo "::warning::Publish skipped (no valid approval, no source episode, or schedule day off). Nothing was uploaded. See the run log."
+            exit 0
+          fi
+          exit "$code"
+
+      - name: Commit history and drafted state
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add content/history.json content/episodes 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "No state changes to commit."
+          else
+            git commit -m "chore: record publication [skip ci]"
+            for attempt in 1 2 3; do
+              if git pull --rebase origin "${GITHUB_REF_NAME:-main}" && git push; then
+                exit 0
+              fi
+              echo "Push attempt $attempt failed; retrying."
+              sleep $((attempt * 5))
+            done
+            echo "Could not push after 3 attempts." >&2
+            exit 1
+          fi
+
+      - name: Remove OAuth files
+        if: always()
+        run: rm -f client_secret.json token.json

@@ -1,0 +1,42 @@
+# Episode queue. The draft job takes the first item whose status is "queued"
+# and whose topic does not already appear in content/history.json.
+episodes:
+  - id: mbti-barnum
+    series: psychology_of_personality
+    number: 1
+    type: long_form
+    topic: "Why MBTI results feel uncannily accurate"
+    thesis_angle: "MBTI can be a useful vocabulary for self-reflection, but its 'accuracy' is largely the Barnum effect plus confirmation bias, not a measurement of personality."
+    status: queued
+
+  - id: cognitive-functions
+    series: psychology_of_personality
+    number: 2
+    type: long_form
+    topic: "The eight cognitive functions, explained without mysticism"
+    thesis_angle: "Jung's function-attitudes are a historical model of attention and judgement, not a scientific taxonomy; they are still useful as prompts for noticing how you think."
+    status: queued
+
+  - id: life-path-numbers
+    series: traditions_and_folklore
+    number: 3
+    type: long_form
+    topic: "Life path numbers and the long history of number symbolism"
+    thesis_angle: "Numerology is a cultural tradition with real psychological appeal; it explains meaning-making, not destiny."
+    status: queued
+
+  - id: zodiac-history
+    series: traditions_and_folklore
+    number: 4
+    type: long_form
+    topic: "How the zodiac became a personality quiz"
+    thesis_angle: "Zodiac personality language is modern folklore built on ancient astronomy; its persistence says more about storytelling than about birth dates."
+    status: queued
+
+  - id: personality-tests-history
+    series: psychology_of_personality
+    number: 5
+    type: long_form
+    topic: "A short history of personality tests, from phrenology to Big Five"
+    thesis_angle: "Personality testing has a messy history; knowing that history makes you a smarter reader of today's typologies."
+    status: queued
