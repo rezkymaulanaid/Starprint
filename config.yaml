@@ -22,11 +22,11 @@ research:
   #   groq | openrouter | openai | custom   (custom needs base_url)
   # Environment overrides: LLM_PROVIDER, LLM_BASE_URL, LLM_MODEL. The key comes from
   # LLM_API_KEY, or the provider's own variable (GROQ_API_KEY, OPENROUTER_API_KEY, OPENAI_API_KEY).
-  provider: groq
+  provider: custom
   # Model id exactly as the provider lists it. Groq's default is below; the other
   # providers have no default, so set it when you switch.
   model: openai/gpt-oss-120b
-  # base_url: https://example.com/v1   # required for `custom`; overrides a preset otherwise
+  base_url: https://example.com/v1   # required for `custom`; overrides a preset otherwise
   max_output_tokens: 5500
   # Seconds to wait between the 3 requests. Default: 62 for groq (its 8K
   # tokens/minute limit), 0 for every other provider.
