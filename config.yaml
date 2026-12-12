@@ -14,7 +14,7 @@ schedule:
   draft_time_utc: "01:00"
   publish_time_utc: "10:00"
   # Python weekday names, lowercase.
-  long_form_days: [monday]
+  long_form_days: [monday, saturday]
   shorts_days: [tuesday, thursday, saturday]
 
 research:
