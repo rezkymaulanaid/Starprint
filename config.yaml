@@ -27,7 +27,7 @@ research:
   # providers have no default, so set it when you switch.
   model: deepseek/deepseek-v4-flash-0731
   base_url: https://api.sakelar.ai/v1   # required for `custom`; overrides a preset otherwise
-  max_output_tokens: 5500
+  max_output_tokens: 16384
   # Seconds to wait between the 3 requests. Default: 62 for groq (its 8K
   # tokens/minute limit), 0 for every other provider.
   # pause_seconds: 0
