@@ -3,7 +3,8 @@ import copy
 import pytest
 
 import research
-from research import RateLimitError, ResearchError, choose_plan_item
+from llm import FatalLLMError, RateLimitError
+from research import ResearchError, choose_plan_item
 
 PLAN_ITEM = {"id": "barnum", "topic": "Barnum effect", "thesis_angle": "why it feels true"}
 
@@ -15,18 +16,18 @@ def _patch_pacing(monkeypatch):
 
 
 def _queue(monkeypatch, sample_episode, responses):
-    """Replace the Groq call with a scripted list of responses/exceptions."""
+    """Replace the LLM call with a scripted list of responses/exceptions."""
     prompts: list[str] = []
     script = list(responses)
 
-    def fake(prompt, api_key, model, **kwargs):
+    def fake(prompt, system, settings):
         prompts.append(prompt)
         item = script.pop(0)
         if isinstance(item, Exception):
             raise item
         return item
 
-    monkeypatch.setattr(research, "_call_groq", fake)
+    monkeypatch.setattr(research, "chat_json", fake)
     return prompts
 
 
@@ -97,94 +98,31 @@ def test_rate_limit_waits_for_retry_after(monkeypatch, cfg, sample_episode):
     assert sleeps[0] > 100
 
 
+def test_fatal_provider_errors_are_not_retried(monkeypatch, cfg, sample_episode):
+    sleeps = _patch_pacing(monkeypatch)
+    prompts = _queue(monkeypatch, sample_episode, [FatalLLMError("Authentication failed (HTTP 401)")])
+    with pytest.raises(FatalLLMError, match="401"):
+        research.generate_episode(PLAN_ITEM, [], cfg, "2026-12-14", api_key="k")
+    assert len(prompts) == 1 and sleeps == []
+
+
+def test_pause_comes_from_the_provider_preset(monkeypatch, cfg, sample_episode):
+    for name in ("LLM_PROVIDER", "LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    sleeps = _patch_pacing(monkeypatch)
+    _queue(monkeypatch, sample_episode, [_good(sample_episode, n) for n in (1, 2, 3)])
+    paid = copy.deepcopy(cfg)
+    paid["research"].update({"provider": "openrouter", "model": "any/model"})
+    research.generate_episode(PLAN_ITEM, [], paid, "2026-12-14", api_key="k")
+    assert sleeps == []        # paid providers are not slowed down for a free-plan limit
+
+
 def test_daily_quota_fails_fast_instead_of_sleeping(monkeypatch, cfg, sample_episode):
     sleeps = _patch_pacing(monkeypatch)
     _queue(monkeypatch, sample_episode, [RateLimitError("tokens per day", retry_after=900)])
     with pytest.raises(ResearchError, match="quota"):
         research.generate_episode(PLAN_ITEM, [], cfg, "2026-12-14", api_key="k")
     assert sleeps == []
-
-
-def test_model_resolution_prefers_env_then_config(monkeypatch, cfg):
-    import os
-
-    monkeypatch.delenv("GROQ_MODEL", raising=False)
-    assert research._model(cfg) == "openai/gpt-oss-120b"
-    assert research._model({"research": {"model": "custom/model"}}) == "custom/model"
-    assert research._model({}) == research.DEFAULT_MODEL
-    monkeypatch.setenv("GROQ_MODEL", "env/model")
-    try:
-        assert research._model(cfg) == "env/model"
-    finally:
-        os.environ.pop("GROQ_MODEL", None)
-
-
-class _Resp:
-    def __init__(self, status, body="", headers=None, json_body=None):
-        self.status_code, self.text, self.headers, self._json = status, body, headers or {}, json_body
-
-    def json(self):
-        return self._json
-
-
-def _completion(content, finish="stop"):
-    return _Resp(200, json_body={"choices": [{"message": {"content": content}, "finish_reason": finish}]})
-
-
-def test_call_groq_sends_current_parameters_and_falls_back_without_json_mode(monkeypatch):
-    payloads = []
-    replies = [_Resp(400, "response_format is not supported"), _completion('{"ok": true}')]
-
-    def fake_post(url, headers, json, timeout):
-        payloads.append(dict(json))
-        return replies.pop(0)
-
-    monkeypatch.setattr(research.requests, "post", fake_post)
-    assert research._call_groq("p", "k", "openai/gpt-oss-120b") == {"ok": True}
-    assert "response_format" in payloads[0] and "response_format" not in payloads[1]
-    assert payloads[1]["max_completion_tokens"] == 5500
-    assert payloads[1]["reasoning_effort"] == "low"
-    assert "max_tokens" not in payloads[1]
-
-
-def test_reasoning_effort_is_only_sent_to_gpt_oss(monkeypatch):
-    payloads = []
-
-    def fake_post(url, headers, json, timeout):
-        payloads.append(dict(json))
-        return _completion("{}")
-
-    monkeypatch.setattr(research.requests, "post", fake_post)
-    research._call_groq("p", "k", "qwen/qwen3.6-27b")
-    assert "reasoning_effort" not in payloads[0]
-
-
-def test_call_groq_parses_retry_after_and_413(monkeypatch):
-    monkeypatch.setattr(
-        research.requests, "post",
-        lambda *a, **k: _Resp(429, "slow down", headers={"retry-after": "7.5"}),
-    )
-    with pytest.raises(RateLimitError) as caught:
-        research._call_groq("p", "k", "m")
-    assert caught.value.retry_after == 7.5
-
-    monkeypatch.setattr(
-        research.requests, "post",
-        lambda *a, **k: _Resp(429, "Please try again in 14m22.4s."),
-    )
-    with pytest.raises(RateLimitError) as caught:
-        research._call_groq("p", "k", "m")
-    assert abs(caught.value.retry_after - 862.4) < 0.01
-
-    monkeypatch.setattr(research.requests, "post", lambda *a, **k: _Resp(413, "too large"))
-    with pytest.raises(RateLimitError, match="tokens-per-minute"):
-        research._call_groq("p", "k", "m")
-
-
-def test_truncated_completion_is_an_error(monkeypatch):
-    monkeypatch.setattr(research.requests, "post", lambda *a, **k: _completion('{"a":', finish="length"))
-    with pytest.raises(ResearchError, match="cut off"):
-        research._call_groq("p", "k", "m")
 
 
 def test_plan_item_matching_uses_exact_ids():

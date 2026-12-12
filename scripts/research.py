@@ -1,26 +1,24 @@
-"""Script research and generation via Groq (OpenAI-compatible API).
+"""Script research and generation through any OpenAI-compatible LLM API (see llm.py).
 
 The model must return a single JSON object matching the schema documented in
 README.md. We validate hard: three distinct variants, real sources, the required
 disclaimer, no duplicate title/thesis, and no promises or personal predictions.
 
-Offline mode (`--offline`, or no GROQ_API_KEY) loads content/sample_episode.json.
+Offline mode (`--offline`) loads content/sample_episode.json.
 That fixture exists so CI and `--dry-run` can exercise the full media pipeline
 without spending a token. It is clearly labelled in logs and never uploaded:
-production publishing requires a real Groq response.
+production publishing requires a real model response.
 """
 from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import time
 from pathlib import Path
 from typing import Any
 
-import requests
-
+from llm import FatalLLMError, LLMSettings, RateLimitError, chat_json, resolve_settings
 from utils import (
     ROOT,
     ResearchError,
@@ -32,10 +30,6 @@ from utils import (
 
 log = logging.getLogger("starprint.research")
 
-GROQ_BASE_URL = "https://api.groq.com/openai/v1"
-# llama-3.3-70b-versatile was shut down by Groq on 2026-08-16. Override with
-# config.yaml `research.model` or the GROQ_MODEL environment variable.
-DEFAULT_MODEL = "openai/gpt-oss-120b"
 DISCLAIMER = (
     "For entertainment and educational purposes only. "
     "Not psychological, medical, or financial advice."
@@ -321,110 +315,23 @@ def validate_episode(data: dict[str, Any], cfg: dict[str, Any], history: list[di
         raise ResearchError("Episode failed validation:\n- " + "\n- ".join(problems))
 
 
-def _strip_json(raw: str) -> str:
-    text = raw.strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```(?:json)?\s*", "", text)
-        text = re.sub(r"\s*```$", "", text)
-    start, end = text.find("{"), text.rfind("}")
-    if start == -1 or end == -1 or end <= start:
-        raise ResearchError("Groq returned no JSON object")
-    return text[start : end + 1]
-
-
-class RateLimitError(ResearchError):
-    """Groq answered 429 (or 413 for a request over the per-minute token budget)."""
-
-    def __init__(self, message: str, retry_after: float | None = None):
-        super().__init__(message)
-        self.retry_after = retry_after
-
-
-def _retry_after(response: Any) -> float | None:
-    header = response.headers.get("retry-after")
-    try:
-        return float(header)
-    except (TypeError, ValueError):
-        pass
-    match = re.search(r"try again in (?:(\d+)m)?([\d.]+)s", response.text or "")
-    if match:
-        return int(match.group(1) or 0) * 60 + float(match.group(2))
-    return None
-
-
-def _model(cfg: dict[str, Any]) -> str:
-    return os.getenv("GROQ_MODEL") or str((cfg.get("research") or {}).get("model") or DEFAULT_MODEL)
-
-
-def _call_groq(
-    prompt: str, api_key: str, model: str, *, max_tokens: int = 5500, reasoning_effort: str = "low"
-) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "model": model,
-        "temperature": 0.85,
-        "max_completion_tokens": max_tokens,
-        "response_format": {"type": "json_object"},
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": prompt},
-        ],
-    }
-    if model.startswith("openai/gpt-oss"):
-        payload["reasoning_effort"] = reasoning_effort
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-
-    def post() -> Any:
-        return requests.post(
-            f"{GROQ_BASE_URL}/chat/completions", headers=headers, json=payload, timeout=240
-        )
-
-    response = post()
-    if response.status_code == 400 and "response_format" in (response.text or ""):
-        # Some models reject JSON mode; the prompt already demands bare JSON.
-        payload.pop("response_format")
-        response = post()
-    if response.status_code == 429:
-        raise RateLimitError(
-            f"Groq rate limit hit (429): {(response.text or '')[:200]}", _retry_after(response)
-        )
-    if response.status_code == 413:
-        raise RateLimitError(
-            "Groq says the request exceeds the tokens-per-minute budget (413); "
-            "waiting for the window to reset"
-        )
-    if response.status_code >= 500:
-        raise ResearchError(f"Groq upstream error {response.status_code}")
-    if response.status_code != 200:
-        raise ResearchError(f"Groq error {response.status_code}: {response.text[:500]}")
-    body = response.json()
-    choice = body.get("choices", [{}])[0]
-    content = choice.get("message", {}).get("content", "")
-    if choice.get("finish_reason") == "length":
-        raise ResearchError("Groq output was cut off (max_completion_tokens reached)")
-    if not content:
-        raise ResearchError(f"Groq returned an empty completion: {json.dumps(body)[:500]}")
-    return json.loads(_strip_json(content))
-
-
 def _generate_variants(
     plan_item: dict[str, Any],
     history: list[dict[str, Any]],
     cfg: dict[str, Any],
     day: str,
     episode_id: str,
-    api_key: str,
+    settings: LLMSettings,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Generate the 3 variants one request at a time.
 
-    The free Groq plan allows ~8K tokens per minute, which is less than three full
-    scripts, so each variant is its own request, paced by `research.pause_seconds`.
+    Each variant is its own request: it keeps every request small (the free Groq plan
+    allows ~8K tokens per minute, less than three full scripts) and a bad variant can
+    be retried alone. Requests are paced by `settings.pause_seconds`.
     """
-    rc = cfg.get("research") or {}
-    model = _model(cfg)
-    pause = float(rc.get("pause_seconds", 62))
-    max_tokens = int(rc.get("max_output_tokens", 5500))
-    effort = str(rc.get("reasoning_effort", "low"))
+    pause = settings.pause_seconds
     lo, hi, _, _ = _length_bounds(cfg)
+    log.info("Generating with provider=%s model=%s", settings.provider, settings.model)
     history_summary = "\n".join(
         f"- {item.get('title', '')} | thesis: {item.get('thesis', '')}" for item in history[-20:]
     ) or "- none yet (this is the first episode)"
@@ -459,7 +366,7 @@ def _generate_variants(
             if delay > 0:
                 time.sleep(delay)
             try:
-                data = _call_groq(prompt, api_key, model, max_tokens=max_tokens, reasoning_effort=effort)
+                data = chat_json(prompt, SYSTEM_PROMPT, settings)
                 next_ok = time.monotonic() + pause
                 variant = data.get("variant")
                 if not isinstance(variant, dict):
@@ -477,15 +384,17 @@ def _generate_variants(
                         raise ResearchError("response has no 'thesis'")
                 variants.append(variant)
                 break
+            except FatalLLMError:
+                raise
             except RateLimitError as exc:
                 if exc.retry_after and exc.retry_after > 180:
                     raise ResearchError(
-                        f"Groq quota exhausted (retry in {exc.retry_after:.0f}s): {exc}"
+                        f"LLM quota exhausted (retry in {exc.retry_after:.0f}s): {exc}"
                     ) from exc
                 next_ok = time.monotonic() + max(pause, (exc.retry_after or 0) + 1)
                 last_error = exc
                 log.warning("Variant %d attempt %d/3 rate-limited: %s", number, attempt, exc)
-            except (ResearchError, json.JSONDecodeError, requests.RequestException) as exc:
+            except (ResearchError, json.JSONDecodeError) as exc:
                 next_ok = time.monotonic() + pause
                 last_error = exc
                 log.warning("Variant %d attempt %d/3 failed: %s", number, attempt, exc)
@@ -507,7 +416,6 @@ def generate_episode(
     api_key: str | None = None,
 ) -> dict[str, Any]:
     episode_id = _episode_id(day, plan_item)
-    api_key = api_key or os.getenv("GROQ_API_KEY")
 
     if offline:
         fixture = ROOT / "content" / "sample_episode.json"
@@ -520,14 +428,9 @@ def generate_episode(
             "OFFLINE FIXTURE in use: %s. This content is for pipeline testing, not publishing.",
             fixture,
         )
-    elif not api_key:
-        raise ResearchError(
-            "GROQ_API_KEY is not set. Add it to .env, or run with --offline to use the "
-            "sample fixture for a local smoke test. The fixture is never uploaded "
-            "unless you explicitly ask for it."
-        )
     else:
-        thesis, variants = _generate_variants(plan_item, history, cfg, day, episode_id, api_key)
+        settings = resolve_settings(cfg, api_key)
+        thesis, variants = _generate_variants(plan_item, history, cfg, day, episode_id, settings)
         data = {
             "episode_id": episode_id,
             "type": "long_form",

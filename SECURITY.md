@@ -15,7 +15,7 @@ that you need a private channel, without any details, and the maintainer
 
 ## What matters most here
 
-- **Secrets:** `GROQ_API_KEY`, the YouTube OAuth client and token, and the GitHub
+- **Secrets:** the LLM API key (`LLM_API_KEY` or a provider-specific one), the YouTube OAuth client and token, and the GitHub
   token must never be logged, committed or printed. Report any code path that does.
 - **The approval gate:** nothing may be rendered or uploaded without a valid
   approval comment from the repository owner or a collaborator with write access.

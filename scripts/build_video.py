@@ -268,7 +268,7 @@ def build_long_form(
 
     music = cfg["audio"].get("music_file")
     music_path = Path(music) if music else None
-    target = out / f"{episode['episode_id']}-variant-{variant['variant']}.mp4"
+    target = out / f"long_{variant['variant']}.mp4"
     _mux(
         silent_video, Path(timings["narration"]), target,
         duration=float(timings["total_duration"]), cfg=cfg,

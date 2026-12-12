@@ -4,7 +4,7 @@ Semi-automated YouTube pipeline for **Starprint**, a personality-psychology chan
 
 The pipeline drafts three genuinely different scripts, opens **one GitHub Issue** for approval, and only then produces and uploads the video. There is exactly one human decision per episode: reply `1`, `2`, or `3`.
 
-Everything runs on free tiers: Groq for scripts, edge-tts for narration, ffmpeg + Pillow for video, GitHub Actions for scheduling, and the YouTube Data API for upload.
+Everything can run on free tiers: any OpenAI-compatible LLM API for scripts (Groq by default; OpenRouter, OpenAI, local servers and other gateways work too), edge-tts for narration, ffmpeg + Pillow for video, GitHub Actions for scheduling, and the YouTube Data API for upload.
 
 > **No approval, no video.** If nobody approves by publish time, the workflow posts a reminder and uploads nothing.
 
@@ -36,7 +36,7 @@ Everything runs on free tiers: Groq for scripts, edge-tts for narration, ffmpeg 
   plan.yaml + history.json
         │
         ▼
-  Groq: 3 variants (different angle, hook, structure, sources)
+  LLM: 3 variants (different angle, hook, structure, sources)
         │
         ▼
   GitHub Issue  [pending-approval]
@@ -86,7 +86,8 @@ The three variants are validated before the issue is opened: 5–7 chapters, at 
 │   ├── sample_episode.json# offline fixture
 │   └── episodes/          # drafted episodes (created at runtime)
 ├── scripts/
-│   ├── research.py        # Groq call, schema validation, compliance scan
+│   ├── llm.py             # provider-agnostic OpenAI-compatible chat client
+│   ├── research.py        # prompts, 3-variant flow, schema validation, compliance scan
 │   ├── approve.py         # GitHub Issue gate
 │   ├── tts.py             # edge-tts + word timings
 │   ├── captions.py        # SRT and karaoke ASS
@@ -148,7 +149,7 @@ Windows: install ffmpeg and add its `bin` folder to `PATH`.
 
 | Service | Why | Free tier | Required? |
 | --- | --- | --- | --- |
-| [Groq](https://console.groq.com) | Script + research JSON | Free API key. `openai/gpt-oss-120b` on the free plan: 30 requests/min, 8K tokens/min, 200K tokens/day | Yes for new scripts |
+| An LLM API ([Groq](https://console.groq.com) by default, or any other; see 4.1) | Script + research JSON | Groq documents `openai/gpt-oss-120b` at 30 requests/min, 8K tokens/min, 200K tokens/day (check yours at console.groq.com/settings/limits). Other providers: whatever they charge | Yes for new scripts |
 | [Pixabay](https://pixabay.com/api/docs/) | Stock video and photos | Free API key, 100 requests/60s | Yes for real footage |
 | [Unsplash](https://unsplash.com/developers) | Extra photos | Demo app: 50 requests/hour | Optional |
 | GitHub | Repo, Issues, Actions | Free for public repos | Yes |
@@ -159,6 +160,42 @@ Openverse and Wikimedia Commons need no key and are used automatically after the
 Without `PIXABAY_API_KEY`, photos can still come from Openverse/Wikimedia, but there is **no stock video** — the result is mostly Ken Burns and cards. Without any reachable provider, the pipeline stops with a clear error instead of rendering a slideshow.
 
 ---
+
+### 4.1 Choosing an LLM provider
+
+Script writing goes through one small client (`scripts/llm.py`) that speaks the OpenAI chat-completions format: `POST {base_url}/chat/completions` with `Authorization: Bearer <key>`. Any service that offers that works, free or paid. Choose it in `config.yaml` under `research:` (or with the `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL` environment variables). The key goes in `LLM_API_KEY`, or in the provider's own variable.
+
+| `provider` | Base URL (built in) | Key variable | `model` |
+| --- | --- | --- | --- |
+| `groq` (default) | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | defaults to `openai/gpt-oss-120b`; waits 62 s between the 3 requests (Groq's 8K tokens/min limit) |
+| `openrouter` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | you must set it, exactly as listed at openrouter.ai/models |
+| `openai` | `https://api.openai.com/v1` | `OPENAI_API_KEY` | you must set it |
+| `custom` | you must set `base_url` | `LLM_API_KEY` | you must set it |
+
+Examples (`config.yaml`):
+
+```yaml
+research:                      # OpenRouter
+  provider: openrouter
+  model: <model id from openrouter.ai/models>
+```
+
+```yaml
+research:                      # any other OpenAI-compatible gateway
+  provider: custom
+  base_url: https://<host>/v1  # copy it from the provider's docs; no /chat/completions
+  model: <model id exactly as the provider lists it>
+```
+
+A local server such as LM Studio also works (`base_url: http://localhost:1234/v1`); plain `http://` is accepted only for `localhost`.
+
+Good to know:
+
+- **Vikey.ai, Sakelar.ai and similar services** were not verified by the maintainer: no public documentation could be found for them. If one documents an OpenAI-compatible endpoint, use `provider: custom` with the base URL and model id from its docs, then run the draft once to confirm (see Troubleshooting for the error messages).
+- The model must be able to return long, valid JSON (a whole script per request, about 5,000 output tokens at most). Very small models fail the validator and are retried, then rejected.
+- Providers disagree on a few parameters. If one answers 400 and names `response_format`, `temperature`, or the token-limit field, the request is adapted and retried automatically. For anything else, `research.extra_body` and `research.extra_headers` add fields to every request.
+- Paid providers are not slowed down: the pause between requests defaults to 0 (set `research.pause_seconds` to change it).
+- The key is never printed, and error messages hide it.
 
 ## 5. Google Cloud and YouTube OAuth
 
@@ -230,7 +267,7 @@ cp .env.example .env
 Edit `.env`:
 
 ```dotenv
-GROQ_API_KEY=gsk_...
+LLM_API_KEY=...               # or GROQ_API_KEY / OPENROUTER_API_KEY / OPENAI_API_KEY
 PIXABAY_API_KEY=...
 UNSPLASH_ACCESS_KEY=...          # optional
 GITHUB_TOKEN=...                 # only needed for --draft writing an issue
@@ -260,7 +297,7 @@ Rendering is the only heavy step. In a 1-core, 4 GB cloud sandbox, joining the 6
 python main.py --dry-run --type long --variant 1
 ```
 
-This calls Groq (or reuses a drafted episode), edge-tts, and the visual providers, but does not upload. Output:
+This calls the LLM (or reuses a drafted episode), edge-tts, and the visual providers, but does not upload. Output:
 
 ```text
 output/<episode-id>/
@@ -308,11 +345,13 @@ In **Settings → Secrets and variables → Actions**, add:
 
 | Secret | Value |
 | --- | --- |
-| `GROQ_API_KEY` | Groq API key |
+| `LLM_API_KEY` | API key of your LLM provider (or use `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`) |
 | `PIXABAY_API_KEY` | Pixabay API key |
 | `UNSPLASH_ACCESS_KEY` | Unsplash access key (optional) |
 | `YOUTUBE_CLIENT_SECRET_JSON` | `base64 -w0 client_secret.json` |
 | `YOUTUBE_TOKEN_JSON` | `base64 -w0 token.json` |
+
+To switch provider without editing the repository, add optional **variables** (not secrets) `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL`; they override `config.yaml`.
 
 Then:
 
@@ -330,14 +369,14 @@ Then:
 ### Draft
 
 ```bash
-python main.py --draft            # real Groq
+python main.py --draft            # real LLM call
 python main.py --draft --offline  # sample episode, for testing the issue
 ```
 
 For each long-form day it:
 
 1. picks the first `queued` topic in `content/plan.yaml` that is not in `history.json` and has no file in `content/episodes/`;
-2. asks Groq for the three variants **one request at a time** (the free plan allows about 8K tokens per minute, less than three full scripts), pausing `research.pause_seconds` between requests, so drafting takes a few minutes. Each variant gets a different role (accessible, contrarian, historical) and sees the earlier ones so the **angles, hooks, and chapter structures** differ;
+2. asks the model for the three variants **one request at a time** (each request stays small, and Groq documents only about 8K tokens per minute for its default model, less than three full scripts), pausing between requests when the provider needs it (62 s on Groq, none elsewhere), so drafting takes a few minutes on Groq. Each variant gets a different role (accessible, contrarian, historical) and sees the earlier ones so the **angles, hooks, and chapter structures** differ;
 3. validates the schema, sources, disclaimer, word count, and duplicates;
 4. saves `content/episodes/<id>.json`;
 5. opens one issue titled `[Draft] <episode-id> — <title of variant 1>` with label `pending-approval`; only then is the episode file saved, so a failed draft never leaves a stuck topic.
@@ -429,7 +468,7 @@ YouTube Data API quota resets daily at midnight Pacific. The default project get
 
 A long-form plus several Shorts fits comfortably in one day. The blocker is not quota but the OAuth app status: an unaudited app can only upload **private** videos, and Testing-mode tokens expire every 7 days.
 
-Costs at this scale: Groq free tier, Pixabay free, edge-tts free, GitHub Actions free for public repos, YouTube upload free. There is no paid API in the required path.
+Costs at this scale: LLM free tier (Groq) or your provider's per-token price, Pixabay free, edge-tts free, GitHub Actions free for public repos, YouTube upload free. A paid LLM key is optional.
 
 ---
 
@@ -446,8 +485,13 @@ Costs at this scale: Groq free tier, Pixabay free, edge-tts free, GitHub Actions
 | `No stock visuals` | All providers failed or keys missing | Set `PIXABAY_API_KEY`; check the log for 403/429; Openverse is rate-limited to 200/day. |
 | Pixabay `400` | Missing/invalid key | Create a key at pixabay.com/api/docs. Empty keys are skipped by design. |
 | ffmpeg `No such filter: 'xfade'` | ffmpeg older than 4.3 | Install ffmpeg 4.3+ (`ffmpeg -version`). |
-| Groq `model_not_found` / decommissioned | The model was retired (`llama-3.3-70b-versatile` was shut down on 2026-08-16) | Set `research.model` in `config.yaml`, or `GROQ_MODEL`, to a current model from [console.groq.com/docs/models](https://console.groq.com/docs/models). |
-| Groq `429` / `413` | Free-plan tokens-per-minute or per-day limit | Drafting already waits between requests. A *daily* limit stops the run on purpose; re-run after the reset. |
+| `No model configured` | The provider has no default model | Set `research.model` in `config.yaml` or `LLM_MODEL`, using the id exactly as the provider lists it. |
+| `Authentication failed (HTTP 401/403)` | Wrong or missing key, or a key for a different provider | Check the key and that `provider` / `base_url` match it. |
+| `Payment required (HTTP 402)` | No credits on a paid provider | Top up, or switch provider. |
+| `Not found (HTTP 404)` | Wrong base URL path or model id (a retired model gives this too; `llama-3.3-70b-versatile` was shut down on 2026-08-16) | Use the base URL from the provider's docs (no `/chat/completions`) and a current model id. |
+| `did not return JSON ... web page` | `base_url` points at a website or dashboard | Copy the API base URL from the provider's documentation. |
+| `rate limit or token budget hit (429/413)` | Per-minute or per-day limit | Drafting already waits and retries. A *daily* limit stops the run on purpose; re-run after the reset. Raise `research.pause_seconds` if per-minute limits keep tripping. |
+| `Could not reach ...` | Network or DNS problem, or the local server is not running | Check the base URL and your connection; for a local server, start it first. |
 | Long-form under 8 minutes | Script too short for the voice | Increase `target_words`; the validator rejects videos below `min_seconds`. |
 | Workflow has no permission to comment | Repo Actions permissions read-only | Settings → Actions → General → Read and write. |
 | Draft issue not created | Not a long-form day, or no queued topic | Use `--draft --offline` to test; add a topic to `plan.yaml`. |
@@ -483,7 +527,7 @@ Do not commit `.env`, `client_secret.json`, or `token.json`. The `.gitignore` co
 python -m pytest -q
 ```
 
-The suite runs without API keys or network access. It covers config validation, schema and compliance checks, duplicate rejection, SRT/ASS generation, approval parsing (including unauthorised and bot comments), the one-request-per-variant Groq flow with rate-limit handling, GitHub retry/pagination/expiry, provider fallback behaviour, and timeline math. A few tests also run **real ffmpeg** on tiny clips (they are skipped when ffmpeg is missing), because mocked renders once hid a broken timeline.
+The suite runs without API keys or network access. It covers config validation, schema and compliance checks, duplicate rejection, SRT/ASS generation, approval parsing (including unauthorised and bot comments), the one-request-per-variant LLM flow, provider settings and adaptation (including an end-to-end run against a local OpenAI-compatible server), rate-limit handling, GitHub retry/pagination/expiry, provider fallback behaviour, and timeline math. A few tests also run **real ffmpeg** on tiny clips (they are skipped when ffmpeg is missing), because mocked renders once hid a broken timeline.
 
 CI runs the same tests plus workflow YAML validation, `compileall`, and an offline render of a real Short on every push.
 
