@@ -1,5 +1,23 @@
 # Starprint
 
+![Workflow Status](https://img.shields.io/github/actions/workflow/status/rezkymaulanaid/Starprint/draft.yml?label=draft)
+![Workflow Status](https://img.shields.io/github/actions/workflow/status/rezkymaulanaid/Starprint/publish.yml?label=publish)
+![Last Commit](https://img.shields.io/github/last-commit/rezkymaulanaid/Starprint?color=blue)
+![Issues](https://img.shields.io/github/issues/rezkymaulanaid/Starprint)
+![License](https://img.shields.io/github/license/rezkymaulanaid/Starprint)
+![Stars](https://img.shields.io/github/stars/rezkymaulanaid/Starprint?style=social)
+![Forks](https://img.shields.io/github/forks/rezkymaulanaid/Starprint?style=social)
+![Watchers](https://img.shields.io/github/watchers/rezkymaulanaid/Starprint?style=social)
+![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)
+![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-CI-2088FF?logo=githubactions&logoColor=white)
+![FFmpeg](https://img.shields.io/badge/FFmpeg-video-007808?logo=ffmpeg&logoColor=white)
+![edge-tts](https://img.shields.io/badge/TTS-edge--tts-purple)
+![YouTube API](https://img.shields.io/badge/YouTube%20Data%20API-v3-FF0000?logo=youtube&logoColor=white)
+![LLM](https://img.shields.io/badge/LLM-OpenAI--compatible-black)
+![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)
+![Made with ❤️](https://img.shields.io/badge/made%20with-%E2%9D%A4%EF%B8%8F-red)
+![Repo Size](https://img.shields.io/github/repo-size/rezkymaulanaid/Starprint)
+
 Semi-automated YouTube pipeline for **Starprint**, a personality-psychology channel about MBTI and cognitive functions, life-path numerology as a tradition, and zodiac as folklore and history.
 
 The pipeline drafts three genuinely different scripts, opens **one GitHub Issue** for approval, and only then produces and uploads the video. There is exactly one human decision per episode: reply `1`, `2`, or `3`.
